@@ -11,23 +11,22 @@ class TwoStateHopfield:
         self.n = n
         self.I = np.zeros(n) if I is None else np.asarray(I, dtype=float)
         self.U = np.zeros(n) if U is None else np.asarray(U, dtype=float)
+        # Eq. 1 sums over j != i, so the diagonal is removed once here.
+        self._T0 = self.T.copy()
+        np.fill_diagonal(self._T0, 0.0)
 
     def energy(self, V):
         """Eq. 3: E = -1/2 sum_{i!=j} T_ij V_i V_j - sum I_i V_i + sum U_i V_i."""
         V = np.asarray(V, dtype=float)
-        T = self.T.copy()
-        np.fill_diagonal(T, 0.0)
-        return float(-0.5 * V @ T @ V - self.I @ V + self.U @ V)
+        return float(-0.5 * V @ self._T0 @ V - self.I @ V + self.U @ V)
 
     def local_field(self, V):
         """H_i - U_i with H_i from Eq. 1 (j != i)."""
-        T = self.T.copy()
-        np.fill_diagonal(T, 0.0)
-        return T @ V + self.I - self.U
+        return self._T0 @ V + self.I - self.U
 
     def update_neuron(self, V, i):
         """Eq. 2 for one neuron; unchanged when the field is exactly zero."""
-        field = self.local_field(V)[i]
+        field = self._T0[i] @ V + self.I[i] - self.U[i]
         if field > 0:
             V[i] = 1.0
         elif field < 0:

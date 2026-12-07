@@ -8,10 +8,18 @@ def random_patterns(num_patterns, n, rng=None):
     return rng.choice([-1.0, 1.0], size=(num_patterns, n))
 
 
-def hebbian_weights(patterns):
-    """T_ij = (1/N) sum_mu xi_i xi_j, symmetric with zero diagonal."""
+def hebbian_weights(patterns, center=False):
+    """T_ij = (1/N) sum_mu xi_i xi_j, symmetric with zero diagonal.
+
+    center=True subtracts the per-unit mean over the stored patterns first
+    (covariance rule). The plain rule (center=False) is the 1982 outer-product
+    rule; centering removes the common component of correlated patterns such as
+    MNIST images, whose background pixels are almost always -1.
+    """
     patterns = np.asarray(patterns, dtype=float)
     n = patterns.shape[1]
+    if center:
+        patterns = patterns - patterns.mean(axis=0, keepdims=True)
     T = patterns.T @ patterns / n
     np.fill_diagonal(T, 0.0)
     return T

@@ -16,6 +16,7 @@ Companion to [hopfield-network-from-scratch](https://github.com/simachewalamneh/
 | Eq. 13 gain scaling (lambda) | `gain` argument |
 | Fig. 3 two-neuron system | `experiments/exp4_two_neuron.py` |
 | Eqs. 15-16 action potentials | `spiking.simulate_spiking` |
+| Extension, not in the paper: MNIST | `mnist.py`, `experiments/exp6_mnist.py` |
 
 **Paper erratum handled:** printed Eq. 7 has `+ sum I_i V_i`, but Eqs. 3 and 8 require `- sum I_i V_i`. With the printed sign the energy rose by about 1e-4 to 1e-3 (proportional to dt). The code uses the minus sign, and `tests/test_continuous.py` guards it.
 
@@ -30,7 +31,10 @@ python experiments/exp2_recall.py
 python experiments/exp3_gain_correspondence.py
 python experiments/exp4_two_neuron.py
 python experiments/exp5_spiking_noise.py
+python experiments/exp6_mnist.py --n-test 300 --seeds 3   # needs data/mnist.npz, slow
 ```
+
+For exp6, save a Keras-format `mnist.npz` as `data/mnist.npz` (for example `curl -L -o data/mnist.npz https://storage.googleapis.com/tensorflow/tf-keras-datasets/mnist.npz`). `data/` is git-ignored. Exp6 takes tens of minutes; use `--n-test 150 --seeds 2` for a quick pass.
 
 All random generators are seeded, so the outputs below reproduce exactly. Exp3 and exp5 each take about a minute or more.
 
@@ -50,19 +54,7 @@ print(converged, np.array_equal(np.sign(V), P[0]))
 
 ### Tests
 
-```
-collected 15 items
-
-tests/test_activations.py ....              [ 26%]
-tests/test_continuous.py ......             [ 66%]
-tests/test_correspondence.py ..             [ 80%]
-tests/test_discrete.py ..                   [ 93%]
-tests/test_spiking.py .                     [100%]
-
-15 passed
-```
-
-All 15 pass. They check the sigmoid, its inverse and the integral of the inverse; energy descent (Eqs. 8-10) including the `-I.V` sign; recall of a stored pattern; collapse to V = 0 at low gain; high-gain correspondence between the two models; the two-state energy rule (Eqs. 3-4); and agreement of the spiking model with Eq. 5 for small quanta.
+18 tests pass: `test_activations.py`, `test_continuous.py`, `test_correspondence.py`, `test_discrete.py`, `test_spiking.py`, `test_mnist.py`. They check the sigmoid, its inverse and the integral of the inverse; energy descent (Eqs. 8-10) including the `-I.V` sign; recall of a stored pattern; collapse to V = 0 at low gain; high-gain correspondence between the two models; the two-state energy rule (Eqs. 3-4); agreement of the spiking model with Eq. 5 for small quanta; and the MNIST loader, binarization and centered Hebbian rule.
 
 ### exp1: energy descent (Eqs. 8-10)
 
@@ -147,14 +139,72 @@ V0       F       fluct              fluct/sqrt(V0)    dev_of_window_mean   sign_
 
 With F*V0 fixed, the quantal noise coefficient of Eq. 16 scales with V0, so the rms fluctuation of u should scale as sqrt(V0). The column fluct/sqrt(V0) stays between 0.18 and 0.20, consistent with that scaling. The deviation of the window-averaged u from the deterministic fixed point falls from 0.0092 to 0.0029 as V0 shrinks, so the spiking system approaches Eq. 5 in the limit the paper describes (the middle rows overlap within one standard deviation across seeds). This deviation includes sampling noise of the window mean, so it is an upper bound on the true bias. Sign agreement is 1.00 in every row: the stored memory is retrieved at all noise levels. These values differ from an earlier shorter-window run; the longer, stationary window used here is the more reliable one.
 
+### exp6: MNIST (extension, not in the paper)
+
+Images are binarized to +/-1 (N = 784). Ten prototypes (majority vote per digit) are stored with the Hebbian rule, and a test image is classified by the stored prototype closest to the state the network reaches. Two storage rules are compared: the plain 1982 outer-product rule and a centered (covariance) rule that subtracts the mean over the stored patterns. Parts 1 and 3 below use 3 random test subsets of 300 images (mean +/- std over seeds).
+
+```
+prototype pairwise overlap: mean 0.739, max 0.890 (random patterns: about 0)
+
+== Part 0: are the stored prototypes fixed points? ==
+pixels where all 10 prototypes agree: 547 of 784 (these get zero weight under the centered rule)
+plain 1982 Hebbian  field aligned with prototype 0.924, zero 0.000, opposed 0.076; prototypes stable 0/10; overlap after retrieval 0.817; mean pixels changed 71.8
+centered Hebbian    field aligned with prototype 0.283, zero 0.698, opposed 0.019; prototypes stable 0/10; overlap after retrieval 0.841; mean pixels changed 62.5
+```
+
+```
+-- plain 1982 Hebbian --                     accuracy (two-state / continuous)   distinct final states
+clean test images      baseline 0.714        0.089 / 0.089                        1
+10% pixels flipped     baseline 0.714        0.089 / 0.089                        1
+20% pixels flipped     baseline 0.654        0.089 / 0.089                        1
+30% pixels flipped     baseline 0.554        0.089 / 0.089                        1
+bottom half erased     baseline 0.333        0.089 / 0.089                        1
+
+-- centered Hebbian --
+clean test images      baseline 0.714        0.277 / 0.209                        296 of 300
+10% pixels flipped     baseline 0.714        0.269 / 0.208                        300
+20% pixels flipped     baseline 0.654        0.269 / 0.204                        300
+30% pixels flipped     baseline 0.554        0.246 / 0.198                        300
+bottom half erased     baseline 0.333        0.151 / 0.148                        about 270
+```
+
+(The full per-seed output with standard deviations is printed by the script; the baseline is the nearest prototype to the raw image, with no network dynamics. Not-converged runs: 0 everywhere.)
+
+**Interpretation**
+
+- **The patterns are strongly correlated.** The prototypes overlap 0.74 on average, against about 0 for random patterns. The Hebbian rule assumes nearly uncorrelated patterns, so this is the source of the failures below.
+- **The plain rule collapses.** Every test image ends in the same single state (1 distinct final state, accuracy 0.089 in every condition). The stored prototypes are not even fixed points: 0 of 10 are stable and 7.6% of their pixels have a local field opposing them. Two-state and continuous models are identical, so the failure belongs to the storage rule, not to either dynamics.
+- **The centered rule removes the collapse but does not classify.** Each test image ends in its own state (about 300 distinct final states for 300 images), and accuracy is 0.277 (two-state) against a no-dynamics baseline of 0.714. The diagnostic explains the first part: 547 of 784 pixels are identical in all prototypes, so they get zero weight (the 0.698 zero-field fraction equals 547/784). Those pixels have no restoring force and stay wherever the input put them, so only the remaining 237 pixels are corrected. This was a hypothesis before the diagnostic and is confirmed by it; why the dynamics on the 237 active pixels then lower accuracy below the baseline was not isolated.
+- **Prototypes are not recovered.** In no condition does a test image end at a stored prototype (overlap >= 0.99), and the prototypes themselves are not fixed points under either rule (0/10 stable).
+- **Continuous versus two-state.** At gain 10 the continuous model is below the two-state model (0.209 vs 0.277 on clean images, more than the seed spread). This agrees with the paper: finite gain removes stable states, and the two-state model is the infinite-gain limit. Under the plain rule the two are identical.
+- **Robustness.** Under the centered rule accuracy falls slowly with random flips (0.277 to 0.246 from 0% to 30% flips) and sharply when half the image is erased (0.151, against a baseline of 0.333).
+
+Earlier single-seed runs (200 test images, an earlier version of the script; re-running `--parts 2,4` may give slightly different numbers) gave two further results:
+
+```
+Part 2: storing m real training images (overlap of the retrieved state with the stored image)
+plain     m=5..100   overlap 0.73-0.76, 0.00 perfect, both models
+centered  m=5   clean   two-state 0.986 (0.60 perfect)   continuous 0.935 (0.40 perfect)
+centered  m=10  clean   0.848 / 0.801      m=20 clean 0.676 / 0.529
+centered  m=50  clean   0.589 / 0.577      m=100 clean 0.521 / 0.514
+
+Part 4: gain sweep, continuous model, centered rule (clean accuracy; two-state reference 0.280)
+gain  10: 0.205    gain  50: 0.255    gain 200: 0.250
+```
+
+Storing real images fails under the plain rule even for 5 images, and under the centered rule recall decays quickly with the number stored. In the gain sweep the continuous accuracy rises toward the two-state value as gain grows, as the paper predicts, although the differences between gains 50, 200 and the two-state value are within the noise of a 200-image test.
+
+**Conclusion.** The 1982 Hebbian rule is a poor classifier for correlated images such as MNIST digits, with either the two-state or the graded-response dynamics. The paper makes no MNIST claim; this extension shows the limit of the storage rule, and it is consistent with the paper's statement that the two models share their collective behavior.
+
 ## Overall
 
-The experiments support the paper's central claim: graded-response neurons keep the collective memory behavior of two-state neurons. The energy is a Liapunov function (exp1), recall matches the two-state model (exp2), stable states correspond one-to-one at high gain and disappear at low gain (exp3, exp4), and spike noise vanishes in the stated limit (exp5). The tests check consistency with the paper's equations, not its biological claims.
+Experiments 1 to 5 support the paper's central claim: graded-response neurons keep the collective memory behavior of two-state neurons. The energy is a Liapunov function (exp1), recall matches the two-state model (exp2), stable states correspond one-to-one at high gain and disappear at low gain (exp3, exp4), and spike noise vanishes in the stated limit (exp5). The MNIST extension (exp6) is a negative result about Hebbian storage of correlated patterns, not about the paper's claim. The tests check consistency with the paper's equations, not its biological claims.
 
 ## Notes
 
 - Patterns are +/-1. The Hebbian rule is `T = (1/N) sum xi xi^T` with zero diagonal.
 - The spiking model uses signed outputs in [-1, 1] so the +/-1 pattern analysis carries over.
+- The centered Hebbian rule (`hebbian_weights(..., center=True)`) is an extension, not part of the 1984 paper.
 - Tests live in `tests/`.
 
 ## License
